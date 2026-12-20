@@ -42,6 +42,7 @@ class App
             ContextMenuStrip = _contextMenu
         };
         _trayIcon.Click += TrayIcon_Click;
+        UpdateTooltip();
 
         // Start a timer for polling data
         _timer = new() {
@@ -69,7 +70,16 @@ class App
         _refreshActive = true;
         try {
             var usage = _fetcher.FetchUsage(_credentials.Username, accessToken);
-            if (usage == null) { return; }
+            if (usage == null) {
+                _credentials.Clear();
+                _trayIcon.ShowBalloonTip(
+                    5000,
+                    "Credentials Error",
+                    "Failed to poll Github for data.  Please check your credentials.",
+                    ToolTipIcon.Warning
+                );
+                return;
+            }
 
             _tracker.Update(usage);
             UpdateTooltip();
