@@ -1,6 +1,0 @@
-{
-  "Github": {
-    "CopilotQueryEndpoint": "https://api.github.com/copilot_internal/user",
-    "RefreshIntervalSeconds": 60
-  }
-}

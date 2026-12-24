@@ -3,8 +3,9 @@ using System.Timers;
 
 namespace CopilotUsageTracker;
 
-class App
+class App : IDisposable
 {
+    private readonly Configuration _config;
     private readonly Credentials _credentials;
     private readonly CopilotUsageFetcher _fetcher;
     private readonly CopilotUsageTracker _tracker;
@@ -13,23 +14,27 @@ class App
     private readonly ContextMenuStrip _contextMenu;
 
     private readonly ToolStripMenuItem _refreshCredentialsMenuItem;
+    private readonly ToolStripMenuItem _clearCredentialsMenuItem;
     private readonly ToolStripMenuItem _quitMenuItem;
     private readonly System.Timers.Timer _timer;
     private bool _refreshActive = false;
 
     //-------------------------------------------------------------------------------------------------------------------------------------
 
-    public App(string queryURL, int refreshIntervalSeconds) {
+    public App(Configuration config) {
+        _config = config;
         _credentials = new();
-        _fetcher = new(queryURL);
-        _tracker = new();
+        _fetcher = new(config.CopilotQueryEndpoint);
+        _tracker = new(Path.Join(config.AppDataFolder, "UsageHistory.db"));
 
         // Build context menu
         _refreshCredentialsMenuItem = new("Refresh Credentials", null, RefreshCredentials_Click);
+        _clearCredentialsMenuItem = new("Clear Credentials", null, ClearCredentials_Click);
         _quitMenuItem = new("Quit", null, Quit_Click);
         _contextMenu = new() {
             Items = {
                 _refreshCredentialsMenuItem,
+                _clearCredentialsMenuItem,
                 "-",
                 _quitMenuItem
             }
@@ -46,7 +51,7 @@ class App
 
         // Start a timer for polling data
         _timer = new() {
-            Interval = refreshIntervalSeconds * 1000.0,
+            Interval = config.RefreshInterval * 1000.0,
             Enabled = true
         };
         _timer.Elapsed += RefreshTimer_Elapsed;
@@ -91,6 +96,11 @@ class App
     //-------------------------------------------------------------------------------------------------------------------------------------
 
     private void TrayIcon_Click(object? sender, EventArgs e) {
+        var me = (MouseEventArgs)e;
+        if (me.Button != MouseButtons.Left) {
+            return;
+        }
+
         var builder = new StringBuilder();
 
         builder.Append(_credentials.Username);
@@ -103,31 +113,14 @@ class App
         var title = builder.ToString();
 
         builder.Clear();
-        var state = _tracker.Latest;
+        var state = _tracker.GetLatest();
         if (state.HasValue) {
-            builder.AppendFormat("{0} credits used", state.Value.TotalCreditsUsed);
-            builder.AppendLine();
-
             builder.AppendFormat(
-                "  [chat] {0} credits used ({1:0}% remaining)",
-                state.Value.Chat.CreditsUsed,
-                state.Value.Chat.PercentRemaining
+                "[{0:G}] {1} credits used (resets {2:d})",
+                state.Value.TimeStamp,
+                state.Value.TotalCreditsUsed,
+                state.Value.ResetDate
             );
-            builder.AppendLine();
-
-            builder.AppendFormat(
-                "  [comp] {0} credits used ({1:0}% remaining)",
-                state.Value.Completions.CreditsUsed,
-                state.Value.Completions.PercentRemaining
-            );
-            builder.AppendLine();
-
-            builder.AppendFormat(
-                "  [prem] {0} credits used ({1:0}% remaining)",
-                state.Value.Premium.CreditsUsed,
-                state.Value.Premium.PercentRemaining
-            );
-            builder.AppendLine();
         } else {
             builder.Append("No data");
         }
@@ -172,19 +165,41 @@ class App
 
     //-------------------------------------------------------------------------------------------------------------------------------------
 
+    private void ClearCredentials_Click(object? sender, EventArgs e) {
+        _credentials.Clear();
+        UpdateTooltip();
+    }
+
+    //-------------------------------------------------------------------------------------------------------------------------------------
+
     private void UpdateTooltip() {
+        var text = $"{_credentials.Username}: ";
+
         // Tooltip is limited to 128 characters.  Just display the username and total credit usage.
-        var state = _tracker.Latest;
-        if (state.HasValue) {
-            _trayIcon.Text = $"{_credentials.Username}: {state.Value.TotalCreditsUsed} credits used";
+        if (!_credentials.HasAccessToken) {
+            text += "Not authenticated";
+
         } else {
-            _trayIcon.Text = $"{_credentials.Username}: No data";
+            var state = _tracker.GetLatest();
+            if (state.HasValue) {
+                text += $"{state.Value.TotalCreditsUsed} credits used";
+            } else {
+                text += "No data";
+            }
         }
+
+        _trayIcon.Text = text;
     }
 
     //-------------------------------------------------------------------------------------------------------------------------------------
 
     private static void Quit_Click(object? sender, EventArgs e) {
         Application.Exit();
+    }
+
+    //-------------------------------------------------------------------------------------------------------------------------------------
+
+    public void Dispose() {
+        _tracker.Dispose();
     }
 }
